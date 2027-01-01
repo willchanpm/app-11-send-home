@@ -1,7 +1,7 @@
 "use client";
 
 import confetti from "canvas-confetti";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const CURRENCIES = [
   { code: "GBP", name: "British Pound" },
@@ -43,6 +43,18 @@ export default function Home() {
       currency: to,
       currencyDisplay: "code",
     });
+  // Celebrate a completed comparison, regardless of the direction of the rate.
+  useEffect(() => {
+    if (!latest) return;
+    confetti({
+      particleCount: 115,
+      spread: 86,
+      origin: { y: 0.64 },
+      colors: ["#3156d9", "#46cca9", "#ffbb42", "#87baff"],
+      disableForReducedMotion: true,
+    });
+  }, [latest]);
+
   function changePair(source: string, target: string) {
     setRates([]);
     fail(false);
@@ -69,17 +81,6 @@ export default function Home() {
         [6, 5, 4, 3, 2, 1].map((n) => fetchRate(prior(current.date, n))),
       );
       setRates([...history, current]);
-      const average =
-        history.reduce((sum, r) => sum + r.rate, 0) / history.length;
-      if (current.rate >= average * 1.02) {
-        confetti({
-          particleCount: 100,
-          spread: 70,
-          origin: { y: 0.6 },
-          colors: ["#3156d9", "#46cca9", "#ffbb42", "#87baff"],
-          disableForReducedMotion: true,
-        });
-      }
     } catch {
       fail(true);
     } finally {
