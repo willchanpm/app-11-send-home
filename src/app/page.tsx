@@ -1,7 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import confetti from "canvas-confetti";
+import { useState } from "react";
 
 const CURRENCIES = [
   { code: "GBP", name: "British Pound" },
@@ -13,273 +12,206 @@ const CURRENCIES = [
   { code: "JPY", name: "Japanese Yen" },
 ];
 
+type Rate = { rate: number; date: string };
+const month = (date: string) =>
+  new Date(date + "T00:00:00Z").toLocaleDateString("en-GB", {
+    month: "short",
+    year: "2-digit",
+    timeZone: "UTC",
+  });
+function prior(date: string, months: number) {
+  const [y, m, d] = date.split("-").map(Number);
+  const last = new Date(Date.UTC(y, m - months, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m - months - 1, Math.min(last, d)))
+    .toISOString()
+    .slice(0, 10);
+}
 export default function Home() {
-  const [fromCurrency, setFromCurrency] = useState("GBP");
-  const [toCurrency, setToCurrency] = useState("AUD");
-  const [isLoading, setIsLoading] = useState(false);
-  const [result, setResult] = useState<{
-    decision: string;
-    explanation: string;
-  } | null>(null);
-  const [shouldTriggerConfetti, setShouldTriggerConfetti] = useState(false);
-  const [isClient, setIsClient] = useState(false);
-
-  useEffect(() => {
-    setIsClient(true);
-  }, []);
-
-  useEffect(() => {
-    if (shouldTriggerConfetti && isClient) {
-      confetti({
-        particleCount: 100,
-        spread: 70,
-        origin: { y: 0.6 },
-        colors: ["#4CAF50", "#8BC34A", "#CDDC39", "#FFEB3B", "#FFC107"],
-      });
-      setShouldTriggerConfetti(false);
-    }
-  }, [shouldTriggerConfetti, isClient]);
-
-  const checkRate = async () => {
-    setIsLoading(true);
-    try {
-      // Get current rate
-      const currentResponse = await fetch(
-        `/api/exchange-rates?from=${fromCurrency}&to=${toCurrency}`
+  const [from, setFrom] = useState("GBP"),
+    [to, setTo] = useState("AUD");
+  const [amount, setAmount] = useState("1000");
+  const [rates, setRates] = useState<Rate[]>([]);
+  const [busy, loading] = useState(false),
+    [error, fail] = useState(false);
+  const avg = rates.slice(0, 6).reduce((sum, r) => sum + r.rate, 0) / 6;
+  const latest = rates[6];
+  const delta = latest ? (latest.rate / avg - 1) * 100 : 0;
+  const min = Math.min(...rates.map((v) => v.rate)),
+    max = Math.max(...rates.map((v) => v.rate));
+  const money = (v: number) =>
+    v.toLocaleString("en-GB", {
+      style: "currency",
+      currency: to,
+      currencyDisplay: "code",
+    });
+  async function compare() {
+    loading(true);
+    fail(false);
+    setRates([]);
+    async function fetchRate(date = "") {
+      const res = await fetch(
+        "/api/exchange-rates?" + new URLSearchParams({ from, to, date }),
+        { signal: AbortSignal.timeout(18000) },
       );
-
-      if (!currentResponse.ok) {
-        const errorData = await currentResponse.json();
-        throw new Error(
-          errorData.error || `HTTP error! status: ${currentResponse.status}`
-        );
-      }
-
-      const currentData = await currentResponse.json();
-
-      if (currentData.error) {
-        throw new Error(currentData.error);
-      }
-
-      const currentRate = currentData.rates[toCurrency];
-
-      // Get historical rates for the last 6 months
-      const historicalRates: number[] = [];
-      const today = new Date();
-
-      // Sample one rate per month for the last 6 months
-      for (let i = 1; i <= 6; i++) {
-        const date = new Date(today);
-        date.setMonth(date.getMonth() - i);
-        const historicalDate = date.toISOString().split("T")[0];
-
-        const historicalResponse = await fetch(
-          `/api/exchange-rates?from=${fromCurrency}&to=${toCurrency}&date=${historicalDate}`
-        );
-
-        if (!historicalResponse.ok) {
-          const errorData = await historicalResponse.json();
-          throw new Error(
-            errorData.error ||
-              `HTTP error! status: ${historicalResponse.status}`
-          );
-        }
-
-        const historicalData = await historicalResponse.json();
-
-        if (historicalData.error) {
-          throw new Error(historicalData.error);
-        }
-
-        historicalRates.push(historicalData.rates[toCurrency]);
-      }
-
-      // Calculate average historical rate
-      const averageHistoricalRate =
-        historicalRates.reduce((a, b) => a + b, 0) / historicalRates.length;
-
-      // Calculate percentage difference
-      const percentageDifference =
-        ((currentRate - averageHistoricalRate) / averageHistoricalRate) * 100;
-
-      const shouldSend = percentageDifference >= 2;
-
-      if (shouldSend) {
-        setShouldTriggerConfetti(true);
-      }
-
-      setResult({
-        decision: shouldSend ? "✅ Yes, send now!" : "❌ No, wait",
-        explanation: `Current rate: ${currentRate.toFixed(
-          4
-        )} ${toCurrency}/${fromCurrency}
-${
-  shouldSend
-    ? `This is ${percentageDifference.toFixed(
-        1
-      )}% above the 6-month average rate (${averageHistoricalRate.toFixed(4)})`
-    : `This is only ${
-        percentageDifference > 0
-          ? percentageDifference.toFixed(1) + "% above"
-          : Math.abs(percentageDifference).toFixed(1) + "% below"
-      } the 6-month average rate (${averageHistoricalRate.toFixed(4)})`
-}`,
-      });
-    } catch (error) {
-      console.error("Error:", error);
-      setResult({
-        decision: "Error fetching exchange rates",
-        explanation:
-          error instanceof Error ? error.message : "Unknown error occurred",
-      });
-    } finally {
-      setIsLoading(false);
+      if (!res.ok) throw Error();
+      const data = await res.json();
+      if (!(data.rates?.[to] > 0) || !data.date) throw Error();
+      return { rate: Number(data.rates[to]), date: data.date as string };
     }
-  };
-
-  // Only render the full component on the client side
-  if (!isClient) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center p-8 bg-gray-900">
-        <div className="w-full max-w-md bg-white rounded-lg shadow-xl p-8">
-          <h1 className="text-3xl font-bold text-center mb-8 text-gray-800">
-            Should I Send Money Home?
-            <div className="inline-block ml-2 relative group">
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                className="h-5 w-5 inline-block text-gray-400 cursor-help"
-                viewBox="0 0 20 20"
-                fill="currentColor"
-              >
-                <path
-                  fillRule="evenodd"
-                  d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-8-3a1 1 0 00-.867.5 1 1 0 11-1.731-1A3 3 0 0113 8a3.001 3.001 0 01-2 2.83V11a1 1 0 11-2 0v-1a1 1 0 011-1 1 1 0 100-2zm0 8a1 1 0 100-2 1 1 0 000 2z"
-                  clipRule="evenodd"
-                />
-              </svg>
-              <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 w-64 p-2 bg-gray-800 text-white text-sm rounded-lg shadow-lg opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-10">
-                <p className="mb-2">
-                  The decision is based on comparing the current exchange rate
-                  with the average rate over the last 6 months:
-                </p>
-                <ul className="list-disc pl-4 space-y-1">
-                  <li>We sample one rate per month for the last 6 months</li>
-                  <li>Calculate the average of these historical rates</li>
-                  <li>
-                    If the current rate is 2% or more above this average, we
-                    recommend sending money now
-                  </li>
-                  <li>Otherwise, we recommend waiting for a better rate</li>
-                </ul>
-                <div className="absolute bottom-0 left-1/2 transform -translate-x-1/2 translate-y-1/2 rotate-45 w-2 h-2 bg-gray-800"></div>
-              </div>
-            </div>
-          </h1>
-          <div className="animate-pulse">
-            <div className="h-10 bg-gray-200 rounded mb-4"></div>
-            <div className="h-10 bg-gray-200 rounded mb-4"></div>
-            <div className="h-12 bg-gray-200 rounded"></div>
-          </div>
-        </div>
-      </div>
-    );
+    try {
+      const current = await fetchRate();
+      const history = await Promise.all(
+        [6, 5, 4, 3, 2, 1].map((n) => fetchRate(prior(current.date, n))),
+      );
+      setRates([...history, current]);
+    } catch {
+      fail(true);
+    } finally {
+      loading(false);
+    }
   }
-
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center p-8 bg-gray-900">
-      <div className="w-full max-w-md bg-white rounded-lg shadow-xl p-8">
-        <h1 className="text-3xl font-bold text-center mb-8 text-gray-800">
-          Should I Send Money Home?
-        </h1>
-
-        <div className="space-y-4 mb-6">
-          <div>
-            <label
-              htmlFor="fromCurrency"
-              className="block text-sm font-medium text-gray-700 mb-2"
-            >
-              From Currency
-            </label>
-            <select
-              id="fromCurrency"
-              value={fromCurrency}
-              onChange={(e) => setFromCurrency(e.target.value)}
-              className="w-full px-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white text-gray-900"
-            >
-              {CURRENCIES.map((currency) => (
-                <option key={currency.code} value={currency.code}>
-                  {currency.code} - {currency.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label
-              htmlFor="toCurrency"
-              className="block text-sm font-medium text-gray-700 mb-2"
-            >
-              To Currency
-            </label>
-            <select
-              id="toCurrency"
-              value={toCurrency}
-              onChange={(e) => setToCurrency(e.target.value)}
-              className="w-full px-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white text-gray-900"
-            >
-              {CURRENCIES.map((currency) => (
-                <option key={currency.code} value={currency.code}>
-                  {currency.code} - {currency.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <button
-          onClick={checkRate}
-          disabled={isLoading || fromCurrency === toCurrency}
-          className="w-full bg-blue-600 text-white py-3 px-4 rounded-md hover:bg-blue-700 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 font-medium shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+    <main className="bulletin">
+      <header>
+        <b>↗ Send Home</b>
+        <small>Currency bulletin</small>
+      </header>
+      <h1>
+        How does today’s
+        <br /> rate compare?
+      </h1>
+      <div className="spread">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            compare();
+          }}
         >
-          {isLoading ? "Checking..." : "Check Now"}
-        </button>
-
-        <div className="mt-6 p-4 bg-gray-50 rounded-md border border-gray-200">
-          <h3 className="text-sm font-medium text-gray-700 mb-2">
-            How is this calculated?
-          </h3>
-          <p className="text-sm text-gray-600 mb-2">
-            We compare the current exchange rate with the average rate over the
-            last 6 months:
-          </p>
-          <ul className="text-sm text-gray-600 list-disc pl-4 space-y-1">
-            <li>We sample one rate per month for the last 6 months</li>
-            <li>Calculate the average of these historical rates</li>
-            <li>
-              If the current rate is 2% or more above this average, we recommend
-              sending money now
-            </li>
-            <li>Otherwise, we recommend waiting for a better rate</li>
-          </ul>
-        </div>
-
-        {result && (
-          <div
-            className={`mt-6 p-4 rounded-md text-center font-medium ${
-              result.decision.includes("✅")
-                ? "bg-green-100 text-green-800"
-                : result.decision.includes("❌")
-                ? "bg-red-100 text-red-800"
-                : "bg-gray-100 text-gray-800"
-            }`}
-          >
-            <div className="text-lg mb-2">{result.decision}</div>
-            <div className="text-sm whitespace-pre-line opacity-90">
-              {result.explanation}
-            </div>
-          </div>
-        )}
+          <fieldset disabled={busy}>
+            <label>
+              Amount
+              <input
+                type="number"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                step="0.01"
+                min="0.01"
+                required
+              />
+            </label>
+            {[from, to].map((code, i) => (
+              <div key={i}>
+                {i === 1 && (
+                  <button
+                    type="button"
+                    aria-label="Swap currencies"
+                    className="swap"
+                    onClick={() => {
+                      setRates([]);
+                      fail(false);
+                      setFrom(to);
+                      setTo(from);
+                    }}
+                  >
+                    ⇅
+                  </button>
+                )}
+                <label>
+                  {i ? "To currency" : "From currency"}
+                  <select
+                    value={code}
+                    onChange={(e) => {
+                      setRates([]);
+                      fail(false);
+                      (i ? setTo : setFrom)(e.target.value);
+                    }}
+                  >
+                    {CURRENCIES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.code} · {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            ))}
+            <button className="go" disabled={from === to}>
+              {busy
+                ? "Getting rates…"
+                : error
+                  ? "Try again →"
+                  : "Compare rates →"}
+            </button>
+            {from === to && <p>Choose two different currencies.</p>}
+          </fieldset>
+        </form>
+        <section aria-live="polite">
+          {latest ? (
+            <>
+              <small>Reference rate · {latest.date}</small>
+              <h2>
+                1 {from} = {latest.rate.toFixed(4)} {to}
+              </h2>
+              {Number(amount) > 0 && (
+                <p>
+                  Estimated amount before fees{" "}
+                  <strong>{money(latest.rate * Number(amount))}</strong>
+                </p>
+              )}
+              <p>
+                {Math.abs(delta).toFixed(2)}%{" "}
+                {delta < 0 ? "below" : delta > 0 ? "above" : "from"} the
+                six-month average of {avg.toFixed(4)}.
+              </p>
+              <details open>
+                <summary>
+                  Monthly rates · {to} per {from}
+                </summary>
+                {rates.map(({ date, rate }) => (
+                  <div className="rate" key={date}>
+                    <time dateTime={date}>{month(date)}</time>
+                    <span>
+                      <i
+                        style={{
+                          left:
+                            5 + (90 * (rate - min)) / (max - min || 1) + "%",
+                        }}
+                      />
+                    </span>
+                    <b>{rate.toFixed(4)}</b>
+                  </div>
+                ))}
+              </details>
+            </>
+          ) : (
+            <>
+              <small>
+                {from} / {to}
+              </small>
+              <h2>
+                {busy
+                  ? "Checking seven dates…"
+                  : error
+                    ? "Rates unavailable"
+                    : "Six months in context"}
+              </h2>
+              <p>
+                {error
+                  ? "One or more dates couldn’t be loaded. Check your connection and try again."
+                  : "Compare the latest published rate with one reading from each of the previous six months. Change the amount to see what you’d receive before fees."}
+              </p>
+              <div className="notes" aria-hidden="true">
+                <b>{from}</b>
+                <b>{to}</b>
+              </div>
+            </>
+          )}
+        </section>
       </div>
-    </div>
+      <footer>
+        Source · Fawaz Ahmed’s Currency API. Reference rates exclude provider
+        fees and markups. Historical comparisons don’t predict future rates.
+      </footer>
+    </main>
   );
 }

@@ -13,9 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Should I Send Money Home?",
-  description:
-    "Check if it's a good time to make an international money transfer based on current exchange rates",
+  title: "Send Home | Currency comparison",
+  description: "Compare a currency pair with six monthly reference rates.",
   icons: {
     icon: "/favicon.png",
   },

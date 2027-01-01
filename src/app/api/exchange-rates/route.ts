@@ -9,7 +9,6 @@ export async function GET(request: Request) {
     const toCurrency = searchParams.get('to');
     const date = searchParams.get('date');
 
-    console.log('Request params:', { fromCurrency, toCurrency, date });
 
     if (!fromCurrency || !toCurrency) {
       return NextResponse.json(
@@ -32,13 +31,10 @@ export async function GET(request: Request) {
 
     const url = `${baseUrl}/currencies/${fromCurrency.toLowerCase()}.json`;
 
-    console.log('Fetching from URL:', url);
 
     const response = await fetch(url);
     const data = await response.json();
     
-    console.log('API Response status:', response.status);
-    console.log('API Response text:', data);
 
     if (!response.ok) {
       throw new Error(`Exchange rate API error: ${response.status}`);
@@ -53,7 +49,7 @@ export async function GET(request: Request) {
 
     // Return the rate in the format our frontend expects
     return NextResponse.json({
-      success: true,
+      success: true, date:data.date,
       rates: {
         [toCurrency]: rate
       }
